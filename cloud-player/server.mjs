@@ -42,15 +42,40 @@ async function initialise() {
   });
 }
 
-const ready = initialise().catch((error) => {
-  console.error(
-    JSON.stringify({ area: 'startup', error: error.name, status: error.$metadata?.httpStatusCode }),
-  );
-  return null;
-});
+const retryDelay = 2_000;
+const credentialSignals = [
+  'AWS_ACCESS_KEY_ID',
+  'AWS_SESSION_TOKEN',
+  'AWS_CONTAINER_CREDENTIALS_FULL_URI',
+  'AWS_CONTAINER_CREDENTIALS_RELATIVE_URI',
+  'AWS_WEB_IDENTITY_TOKEN_FILE',
+  'AWS_PROFILE',
+  'AWS_EXECUTION_ENV',
+];
+let pending;
+let retryAfter = 0;
+
+function getHandler() {
+  if (pending) return pending;
+  if (Date.now() < retryAfter) return null;
+  pending = initialise().catch((error) => {
+    retryAfter = Date.now() + retryDelay;
+    pending = undefined;
+    console.error(
+      JSON.stringify({
+        area: 'startup',
+        error: error.name,
+        status: error.$metadata?.httpStatusCode,
+        credentialSignals: credentialSignals.filter((key) => Boolean(process.env[key])),
+      }),
+    );
+    return null;
+  });
+  return pending;
+}
 
 createServer(async (request, response) => {
-  const handle = await ready;
+  const handle = await getHandler();
   if (handle) return handle(request, response);
   response.writeHead(503, {
     'Content-Type': 'application/json; charset=utf-8',
