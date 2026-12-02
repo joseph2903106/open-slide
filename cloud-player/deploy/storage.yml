@@ -148,6 +148,10 @@ Resources:
                   - !Sub '${PresentationBucket.Arn}/openslide/decks/*'
                   - !Sub '${PresentationBucket.Arn}/openslide/staged/*'
                   - !Sub '${PresentationBucket.Arn}/openslide/content/*'
+              - Sid: KeepPrivateOriginalPackages
+                Effect: Allow
+                Action: s3:PutObject
+                Resource: !Sub '${PresentationBucket.Arn}/openslide/packages/*'
               - Sid: RemoveTemporaryObjects
                 Effect: Allow
                 Action: s3:DeleteObject

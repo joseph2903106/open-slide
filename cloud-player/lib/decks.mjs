@@ -10,6 +10,8 @@ const deckKey = (id) => `decks/${id}.json`;
 const stagedKey = (id, versionId) => `staged/${id}/${versionId}`;
 const assetKey = (id, versionId, storageId, name) =>
   `content/${id}/${versionId}/${storageId}/${name}`;
+const packageKey = (id, versionId, storageId, format) =>
+  `packages/${id}/${versionId}/${storageId}/original.${format}`;
 const scopedBase = (id, versionId) => `/content/${id}/${versionId}/`;
 const mime = {
   '.html': 'text/html; charset=utf-8',
@@ -93,12 +95,11 @@ async function readStaged(store, deck, pending) {
     `bytes=0-${MAX_PACKAGE_BYTES}`,
   );
   check(staged?.Body, 409, '請先上傳簡報檔。');
-  const bytes = await staged.Body.transformToByteArray();
+  const bytes = Buffer.from(await staged.Body.transformToByteArray());
   check(bytes.length > 0 && bytes.length <= MAX_PACKAGE_BYTES, 413, '簡報檔超過上傳大小限制。');
   try {
-    return pending.format === 'html'
-      ? readHtmlPackage(Buffer.from(bytes))
-      : await readPackage(Buffer.from(bytes));
+    const files = pending.format === 'html' ? readHtmlPackage(bytes) : await readPackage(bytes);
+    return { bytes, files };
   } catch (error) {
     if (!(error instanceof PackageError)) throw error;
     throw new HttpError(422, '無法讀取簡報檔。請使用 Open Slide 匯出的 HTML 或 ZIP。');
@@ -179,7 +180,7 @@ export function createDecks(store, clock = Date.now) {
       const deck = state.value;
       if (deck.published?.versionId === versionId) return deck;
       check(deck.pending?.versionId === versionId, 409, '這個上傳版本已失效，請重新建立。');
-      const files = await readStaged(store, deck, deck.pending);
+      const { bytes, files } = await readStaged(store, deck, deck.pending);
       const entry = publishedEntry(files, scopedBase(deck.id, versionId));
       const storageId = randomUUID();
       for (const [name, bytes] of files) {
@@ -193,6 +194,7 @@ export function createDecks(store, clock = Date.now) {
         store.putAsset(assetKey(deck.id, versionId, storageId, name), bytes),
       );
       await recheck();
+      await store.putAsset(packageKey(deck.id, versionId, storageId, deck.pending.format), bytes);
       return save(state, { pending: null, published: { versionId, entry, storageId } });
     },
     async asset(deck, name, range) {

@@ -193,6 +193,10 @@ test('magic link allowlist and separate per-deck grants for publishing and prote
   app.allow(viewer, 'read', id);
   app.allow(viewer, 'read', confidential);
   const versionId = await publishHtml(app, author, id);
+  const original = [...app.store.assets.entries()].find(
+    ([key]) => key.startsWith(`packages/${id}/${versionId}/`) && key.endsWith('/original.html'),
+  );
+  assert.deepEqual(original?.[1], packageBytes);
   assert.match((await app.call('/', { cookie: reader })).content, new RegExp(id));
   assert.equal((await app.call(`/decks/${confidential}/play`, { cookie: reader })).status, 403);
   assert.equal(
@@ -224,6 +228,15 @@ test('magic link allowlist and separate per-deck grants for publishing and prote
   assert.equal((await app.call(path, { cookie: launch.cookie })).status, 404);
   const actual = await app.call(path, { host: playerOrigin, cookie: launch.cookie });
   assert.equal(actual.status, 200);
+  assert.equal(
+    (
+      await app.call(path.replace('index.html', 'original.html'), {
+        host: playerOrigin,
+        cookie: launch.cookie,
+      })
+    ).status,
+    404,
+  );
   assert.equal(actual.content, packageBytes.toString());
   assert.match(
     actual.headers['content-security-policy'],
