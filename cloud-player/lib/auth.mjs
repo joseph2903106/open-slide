@@ -16,6 +16,7 @@ const launchLifetime = 2 * minute;
 const playbackLifetime = 60 * minute;
 const safeNext = new RegExp(`^/decks/${UUID}(?:/play)?$`);
 const stateCookie = '__Host-openslide-sso';
+const edgeTokenPattern = /^[A-Za-z0-9._%~-]{10,16384}$/;
 const tokenKey = (kind, token) => `auth/${kind}/${digest(token)}.json`;
 
 const normalizeEmail = (input) => (typeof input === 'string' ? input.trim().toLowerCase() : '');
@@ -74,6 +75,21 @@ export function createAuth({ store, sso, config, clock = Date.now }) {
     if (token) await store.remove(tokenKey('session', token));
   }
 
+  async function edgeSession(request) {
+    const encoded = cookieValue(request, 'sso_token', edgeTokenPattern);
+    if (!encoded || config.accessPending || !sso) return null;
+    let jwt;
+    try {
+      jwt = decodeURIComponent(encoded);
+    } catch {
+      return null;
+    }
+    const identity = await sso.verifyIdToken(jwt);
+    check(allowedEmails.has(identity.email), 403, '此公司帳號尚未加入簡報庫。');
+    check(await sso.isCurrent(identity), 401, '登入憑證已失效，請重新登入。');
+    return identity;
+  }
+
   return {
     clearState: () => secureCookie(stateCookie, '', 0, 'Lax'),
     async begin(next) {
@@ -106,14 +122,22 @@ export function createAuth({ store, sso, config, clock = Date.now }) {
       };
     },
     async session(request) {
+      if (config.authMode === 'edge') return edgeSession(request);
       return activeSession(await record('session', cookieValue(request, sessionCookie)));
     },
     async logout(request) {
       await removeSession(request);
       return secureCookie(sessionCookie, '', 0);
     },
-    launch(session, deckId, versionId) {
-      return issue('launch', { sessionKey: session.key, deckId, versionId }, launchLifetime);
+    async launch(session, deckId, versionId, demoEntry) {
+      let sessionKey = session.key;
+      if (config.authMode === 'edge') {
+        const lifetime = Math.min(playbackLifetime, session.expiresAt - clock());
+        check(lifetime >= 1000, 401, '登入憑證已過期，請重新登入。');
+        const token = await issue('session', { identity: session }, lifetime);
+        sessionKey = tokenKey('session', token);
+      }
+      return issue('launch', { sessionKey, deckId, versionId, demoEntry }, launchLifetime);
     },
     async redeemLaunch(token, canPlay) {
       const grant = await consume('launch', token);

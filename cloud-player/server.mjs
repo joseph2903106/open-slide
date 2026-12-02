@@ -34,9 +34,18 @@ async function initialise() {
   }
   const region = process.env.AWS_REGION || 'ap-northeast-1';
   config.uploadOrigin = `https://${config.bucket}.s3.${region}.amazonaws.com`;
+  if (
+    config.authMode === 'edge' &&
+    (typeof config.portalProxyHost !== 'string' ||
+      !/^[a-z0-9-]+\.[a-z0-9]+\.amplifyapp\.com$/.test(config.portalProxyHost))
+  ) {
+    throw new Error('JHT edge auth requires the exact Amplify origin hostname');
+  }
   const mode = config.permissionsMode;
   const apiReady = mode === 'api' && config.permissionsUrl && config.permissionsToken;
-  config.accessPending = !config.jhtSso || !(mode === 'claims' || apiReady);
+  config.companyAccessReady = mode === 'claims' || Boolean(apiReady);
+  config.accessPending =
+    !config.jhtSso || (config.authMode !== 'edge' && !config.companyAccessReady);
 
   return createRequestHandler({
     config,

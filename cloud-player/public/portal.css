@@ -301,6 +301,58 @@ input[type="file"]::file-selector-button {
   color: var(--muted);
 }
 
+.library-section + .library-section {
+  margin-top: 2.75rem;
+}
+
+.demo-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.875rem;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.demo-grid > li {
+  display: flex;
+}
+
+.demo-card {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  min-width: 0;
+  min-height: 118px;
+  padding: 1.1rem 1.25rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  text-decoration: none;
+}
+
+.demo-card:hover {
+  border-color: #aec8ed;
+  background: #f9fbff;
+}
+
+.demo-title {
+  color: var(--ink);
+  font-size: 1.12rem;
+  font-weight: 720;
+  line-height: 1.32;
+  overflow-wrap: anywhere;
+}
+
+.demo-action {
+  color: var(--blue-dark);
+  font-size: 0.85rem;
+  font-weight: 680;
+}
+
 .deck-row {
   display: flex;
   align-items: center;
@@ -443,6 +495,12 @@ input[type="file"]::file-selector-button {
 }
 
 @media (max-width: 620px) {
+  .demo-grid {
+    grid-template-columns: 1fr;
+  }
+  .demo-card {
+    min-height: 102px;
+  }
   .account {
     gap: 0.2rem;
   }

@@ -36,14 +36,17 @@ function header(email) {
   </div></header>`;
 }
 
-function signIn({ next, accessPending }) {
+function signIn({ next, accessPending, edgeLoginOrigin }) {
   if (accessPending) {
     return `<section class="auth-panel"><h1>登入簡報庫</h1><p class="lede">公司登入尚未開放。</p></section>`;
   }
+  const signInHref = edgeLoginOrigin
+    ? new URL('/', edgeLoginOrigin).href
+    : `/auth/sso?next=${encodeURIComponent(next || '/')}`;
   return `<section class="auth-panel">
     <h1>登入簡報庫</h1>
     <p class="lede">使用公司帳號登入後，即可查看你有權限存取的簡報。</p>
-    <p class="lede"><a class="button button-primary" href="/auth/sso?next=${encodeURIComponent(next || '/')}">使用 JHT SSO 登入</a></p>
+    <p class="lede"><a class="button button-primary" href="${escapeHtml(signInHref)}">使用 JHT SSO 登入</a></p>
   </section>`;
 }
 
@@ -75,10 +78,36 @@ function deckRow(deck) {
   </li>`;
 }
 
-function library({ decks = [], canCreate }) {
-  return `<section class="page-heading"><h1>簡報庫</h1><p class="lede">瀏覽你有權限存取的簡報。</p></section>
-    ${canCreate ? newDeckForm() : ''}
+function demoCard({ slug, title }) {
+  return `<li><a class="demo-card" href="/demos/${encodeURIComponent(slug)}">
+    <span class="demo-title" lang="en">${escapeHtml(title)}</span>
+    <span class="demo-action">播放示範 <span aria-hidden="true">→</span></span>
+  </a></li>`;
+}
+
+function officialDemos(demos) {
+  if (!demos.length) return '';
+  return `<section id="official-demos" class="library-section" aria-labelledby="official-demos-title">
+    <h2 id="official-demos-title">Open Slide 官方示範</h2>
+    <ul class="demo-grid">${demos.map(demoCard).join('')}</ul>
+  </section>`;
+}
+
+function companyLibrary({ decks, canCreate, companyPending }) {
+  const body = companyPending
+    ? '<p class="empty-state">公司簡報的逐份授權尚未開放。</p>'
+    : `${canCreate ? newDeckForm() : ''}
     ${decks.length ? `<ul class="deck-list" aria-label="簡報">${decks.map(deckRow).join('')}</ul>` : '<div class="empty-state">目前沒有可存取的簡報。</div>'}`;
+  return `<section class="library-section" aria-labelledby="company-decks-title">
+    <h2 id="company-decks-title">公司簡報</h2>
+    ${body}
+  </section>`;
+}
+
+function library({ demos = [], decks = [], canCreate, companyPending }) {
+  return `<section class="page-heading"><h1>簡報庫</h1></section>
+    ${officialDemos(demos)}
+    ${companyLibrary({ decks, canCreate, companyPending })}`;
 }
 
 function editPanel(deck) {
@@ -126,9 +155,11 @@ function deckDetail({ deck, canRead, canUpdate, canDelete }) {
     ${canDelete ? `<form method="post" data-action="delete" data-deck="${escapeHtml(deck.id)}" class="delete-form"><button type="submit" class="button button-danger">刪除簡報</button>${statusLine()}</form>` : ''}`;
 }
 
-function player({ deck, playerOrigin, launchToken }) {
+function player({ deck, playerOrigin, launchToken, demo }) {
+  const backLink = demo ? '/#official-demos' : deckPath(deck);
+  const backLabel = demo ? '官方示範' : '簡報資訊';
   return `<div class="play-heading">
-    <div><a class="text-link back-link" href="${escapeHtml(deckPath(deck))}">← 簡報資訊</a><h1>${escapeHtml(deck.title)}</h1></div>
+    <div><a class="text-link back-link" href="${escapeHtml(backLink)}">← ${backLabel}</a><h1>${escapeHtml(deck.title)}</h1></div>
     <button class="button button-outline" type="button" data-fullscreen>全螢幕</button>
   </div>
   <div class="player-stage">

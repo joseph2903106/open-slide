@@ -47,13 +47,13 @@ export async function readBody(request, type) {
 export const readJson = (request) => readBody(request, 'application/json');
 export const readForm = (request) => readBody(request, 'application/x-www-form-urlencoded');
 
-export function cookieValue(request, name) {
+export function cookieValue(request, name, pattern = tokenPattern) {
   const matches = (request.headers.cookie ?? '')
     .split(/;\s*/)
     .filter((part) => part.startsWith(`${name}=`));
   if (matches.length !== 1) return '';
   const value = matches[0].slice(name.length + 1);
-  return tokenPattern.test(value) ? value : '';
+  return pattern.test(value) ? value : '';
 }
 
 export function secureCookie(name, value, seconds, sameSite = 'Strict') {

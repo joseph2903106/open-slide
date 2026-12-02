@@ -91,7 +91,18 @@ export function createJhtSso({ config, fetchImpl = fetch, verifier, clock = Date
     }
   }
 
+  async function verifyIdToken(token) {
+    let claims;
+    try {
+      claims = await jwtVerifier.verify(token);
+    } catch {
+      throw new HttpError(401, credentialError);
+    }
+    return verifiedIdentity(claims, clock());
+  }
+
   return {
+    verifyIdToken,
     loginUrl({ state, callbackUrl }) {
       check(typeof state === 'string' && statePattern.test(state), 400, credentialError);
       const login = endpoint(portal, '/login');
@@ -106,13 +117,7 @@ export function createJhtSso({ config, fetchImpl = fetch, verifier, clock = Date
       check(response.status !== 400 && response.status !== 401, 401, credentialError);
       const result = await readResponse(response);
       check(typeof result?.id_token === 'string' && result.id_token.length > 0, 503, serviceError);
-      let claims;
-      try {
-        claims = await jwtVerifier.verify(result.id_token);
-      } catch {
-        throw new HttpError(401, credentialError);
-      }
-      return verifiedIdentity(claims, clock());
+      return verifyIdToken(result.id_token);
     },
 
     async isCurrent(identity) {

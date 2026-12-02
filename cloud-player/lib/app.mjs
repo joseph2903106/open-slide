@@ -4,12 +4,14 @@ import { createServer } from 'node:http';
 import { pipeline } from 'node:stream/promises';
 import { createAuth, normalizeNext } from './auth.mjs';
 import { createDecks } from './decks.mjs';
+import { builtInDemos, demoBase, demoDeckId, demoVersionId, readDemoAsset } from './demo.mjs';
 import { check, HttpError, html, json, readForm, readJson, redirect, UUID } from './http.mjs';
 import { normalizeAssetPath } from './package.mjs';
 import { PermissionServiceError } from './permissions.mjs';
 import { renderPage } from './ui.mjs';
 
 const deckPath = new RegExp(`^/decks/(${UUID})(/play)?$`);
+const demoPath = /^\/demos\/([a-z0-9-]+)$/;
 const apiDeck = new RegExp(
   `^/api/decks/(${UUID})(?:/(versions)(?:/(${UUID})/(upload|publish))?)?$`,
 );
@@ -88,6 +90,9 @@ export function createApp(options) {
 export function createRequestHandler({ config, store, authorize, sso, clock }) {
   const decks = createDecks(store, clock);
   const auth = createAuth({ config, store, sso, clock });
+  const portalHost = new URL(config.portalOrigin).host;
+  const isPortalHost = (host) =>
+    host === portalHost || (config.authMode === 'edge' && host === config.portalProxyHost);
   const page = (response, screen, props, status = 200) =>
     html(
       response,
@@ -95,13 +100,18 @@ export function createRequestHandler({ config, store, authorize, sso, clock }) {
       renderPage({
         ...props,
         accessPending: config.accessPending,
+        edgeLoginOrigin: config.authMode === 'edge' ? config.portalOrigin : undefined,
         playerOrigin: config.playerOrigin,
         screen,
       }),
     );
   const has = (session, action, deckId) => authorize({ session, action, deckId });
 
-  async function isPlayable({ session, deckId, versionId }) {
+  async function isPlayable({ session, deckId, versionId, demoEntry }) {
+    if (deckId === demoDeckId && versionId === demoVersionId) {
+      return builtInDemos.find(({ entry }) => entry === demoEntry) ?? null;
+    }
+    if (config.companyAccessReady === false) return null;
     if (!(await has(session, 'read', deckId))) return null;
     const state = await decks.load(deckId);
     const deck = state?.value;
@@ -116,11 +126,18 @@ export function createRequestHandler({ config, store, authorize, sso, clock }) {
       const result = await auth.redeemLaunch(token, isPlayable);
       if (!result) throw notFound();
       response.setHeader('Set-Cookie', result.cookie);
-      redirect(
+      return redirect(
         response,
-        `/content/${result.deckId}/${result.versionId}/${result.deck.published.entry}`,
+        result.deckId === demoDeckId
+          ? demoBase + result.deck.entry
+          : `/content/${result.deckId}/${result.versionId}/${result.deck.published.entry}`,
       );
-      return;
+    }
+    if (readOnly(request) && path.startsWith(demoBase)) {
+      const name = decodeAssetPath(path.slice(demoBase.length));
+      const grant = name && (await auth.playback(request, demoDeckId, demoVersionId));
+      if (!grant) throw notFound();
+      return serveAsset(request, response, await readDemoAsset(name), demoBase);
     }
     const match = readOnly(request) && assetPath.exec(path);
     if (!match) throw notFound();
@@ -129,10 +146,18 @@ export function createRequestHandler({ config, store, authorize, sso, clock }) {
     const grant = name && (await auth.playback(request, deckId, versionId));
     const deck = grant && (await isPlayable(grant));
     if (!deck) throw notFound();
-    const result = await decks.asset(deck, name, request.headers.range);
+    return serveAsset(
+      request,
+      response,
+      await decks.asset(deck, name, request.headers.range),
+      `/content/${deckId}/${versionId}/`,
+    );
+  }
+
+  async function serveAsset(request, response, result, base) {
     if (!result) throw notFound();
     check(!result.unsatisfiable, 416, '無效的分段範圍。');
-    playerHeaders(response, config, `/content/${deckId}/${versionId}/`);
+    playerHeaders(response, config, base);
     response.writeHead(result.ContentRange ? 206 : 200, {
       'Content-Type': result.contentType,
       'Content-Length': result.ContentLength,
@@ -149,6 +174,10 @@ export function createRequestHandler({ config, store, authorize, sso, clock }) {
   }
 
   async function index(response, session) {
+    const basic = { email: session.email, demos: builtInDemos };
+    if (config.companyAccessReady === false) {
+      return page(response, 'index', { ...basic, companyPending: true });
+    }
     const all = await decks.list();
     const deckIds = all.map(({ id }) => id);
     const [read, update, remove, canCreate] = await Promise.all([
@@ -165,7 +194,14 @@ export function createRequestHandler({ config, store, authorize, sso, clock }) {
         canUpdate: update.has(deck.id),
         canDelete: remove.has(deck.id),
       }));
-    page(response, 'index', { email: session.email, decks: visible, canCreate });
+    page(response, 'index', { ...basic, decks: visible, canCreate });
+  }
+
+  async function playDemo(response, session, slug) {
+    const demo = builtInDemos.find((item) => item.slug === slug);
+    if (!demo) throw notFound();
+    const launchToken = await auth.launch(session, demoDeckId, demoVersionId, demo.entry);
+    return page(response, 'play', { email: session.email, deck: demo, launchToken, demo: true });
   }
 
   async function deckPage(response, session, match) {
@@ -224,7 +260,8 @@ export function createRequestHandler({ config, store, authorize, sso, clock }) {
   async function portal(request, response, url) {
     const path = url.pathname;
     portalHeaders(response, config);
-    if (path === '/launch' || path.startsWith('/content/')) throw notFound();
+    if (path === '/launch' || path.startsWith('/content/') || path.startsWith(demoBase))
+      throw notFound();
     if (readOnly(request) && Object.hasOwn(assets, path)) {
       const [type, data] = assets[path];
       response.writeHead(200, { 'Content-Type': type });
@@ -234,11 +271,13 @@ export function createRequestHandler({ config, store, authorize, sso, clock }) {
     if (!readOnly(request))
       check(request.headers.origin === config.portalOrigin, 403, '這項操作必須從簡報入口送出。');
     if (path === '/auth/sso' && request.method === 'GET') {
+      if (config.authMode === 'edge') throw notFound();
       const attempt = await auth.begin(url.searchParams.get('next'));
       response.setHeader('Set-Cookie', attempt.cookie);
       return redirect(response, attempt.location);
     }
     if (path === '/sso/callback' && request.method === 'GET') {
+      if (config.authMode === 'edge') throw notFound();
       const code = url.searchParams.getAll('code');
       const state = url.searchParams.getAll('state');
       check(code.length === 1 && state.length === 1, 400, '登入狀態已失效，請重新登入。');
@@ -248,7 +287,7 @@ export function createRequestHandler({ config, store, authorize, sso, clock }) {
     }
     if (path === '/auth/logout' && request.method === 'POST') {
       response.setHeader('Set-Cookie', await auth.logout(request));
-      return redirect(response, '/');
+      return redirect(response, config.authMode === 'edge' ? '/sso/logout' : '/');
     }
     const session = await auth.session(request);
     if (!session) {
@@ -257,6 +296,9 @@ export function createRequestHandler({ config, store, authorize, sso, clock }) {
       throw new HttpError(401, '請先登入。');
     }
     if (request.method === 'GET' && path === '/') return index(response, session);
+    const demo = request.method === 'GET' && demoPath.exec(path);
+    if (demo) return playDemo(response, session, demo[1]);
+    if (config.companyAccessReady === false) throw notFound();
     if (request.method === 'GET' && deckPath.test(path))
       return deckPage(response, session, deckPath.exec(path));
     if (request.method === 'POST' && path === '/api/decks') {
@@ -285,8 +327,7 @@ export function createRequestHandler({ config, store, authorize, sso, clock }) {
       const url = new URL(target, config.portalOrigin);
       if (request.method === 'GET' && url.pathname === '/health')
         return json(response, 200, { ok: true });
-      if (request.headers.host === new URL(config.portalOrigin).host)
-        return await portal(request, response, url);
+      if (isPortalHost(request.headers.host)) return await portal(request, response, url);
       if (request.headers.host === new URL(config.playerOrigin).host)
         return await player(request, response, url.pathname);
       throw notFound();
@@ -301,7 +342,7 @@ export function createRequestHandler({ config, store, authorize, sso, clock }) {
       if (status >= 500) console.error(JSON.stringify({ requestId, error: error.name }));
       const message = status < 500 ? error.message : '服務暫時無法使用。請稍後重試。';
       if (asJson) return json(response, status, { message, requestId });
-      if (request.headers.host !== new URL(config.portalOrigin).host) {
+      if (!isPortalHost(request.headers.host)) {
         response.writeHead(status, { 'Content-Type': 'text/plain; charset=utf-8' });
         return response.end(message);
       }

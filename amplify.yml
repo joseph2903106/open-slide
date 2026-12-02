@@ -5,9 +5,12 @@ frontend:
       commands:
         - nvm use 22
         - npm ci --prefix cloud-player --workspaces=false --omit=dev
+        - npx --yes pnpm@10.17.0 --filter 'demo...' install --frozen-lockfile
     build:
       commands:
+        - npx --yes pnpm@10.17.0 --filter @open-slide/core build
         - node cloud-player/scripts/build-amplify.mjs
+        - node cloud-player/scripts/build-demo.mjs .amplify-hosting/compute/default/demo
   artifacts:
     baseDirectory: .amplify-hosting
     files:
