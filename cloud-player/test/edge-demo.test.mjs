@@ -5,7 +5,8 @@ import { test } from 'node:test';
 import { createApp } from '../lib/app.mjs';
 import { playbackCookie } from '../lib/auth.mjs';
 import { demoDeckId, demoVersionId } from '../lib/demo.mjs';
-import { HttpError, sessionCookie } from '../lib/http.mjs';
+import { sessionCookie } from '../lib/http.mjs';
+import { JhtSignInError } from '../lib/jht-sso.mjs';
 
 const portalOrigin = 'https://slide.example.test';
 const portalHost = new URL(portalOrigin).host;
@@ -49,9 +50,9 @@ async function edgeViewer(t) {
   const sso = {
     async verifyIdToken(token) {
       checkedTokens.push(token);
-      if (token === unverifiedToken) throw new HttpError(403, 'Email must be verified');
+      if (token === unverifiedToken) throw new JhtSignInError(403, 'Email must be verified');
       if (token !== validToken && token !== revokedToken) {
-        throw new HttpError(401, 'The sign-in token is invalid or expired');
+        throw new JhtSignInError(401, 'The sign-in token is invalid or expired');
       }
       return { email, sub: 'fixture-subject', jti: token, expiresAt: clock() + 60_000 };
     },
@@ -131,6 +132,8 @@ test('JHT gateway cookie opens the official demo catalog on the portal and rewri
     headers: { cookie: verifiedCookie },
   });
   assert.equal(privatePage.status, 404);
+  assert.match(privatePage.content, /href="\/">返回簡報庫/);
+  assert.doesNotMatch(privatePage.content, /\/sso\/logout/);
 });
 
 test('edge mode ignores other session sources and rejects invalid or revoked JHT tokens', async (t) => {
@@ -168,6 +171,22 @@ test('edge mode ignores other session sources and rejects invalid or revoked JHT
     assert.doesNotMatch(page.content, /href="\/demos\//);
   }
   assert.deepEqual(checkedTokens, [expiredToken, unverifiedToken, revokedToken]);
+});
+
+test('a blocked JHT account can leave the 403 page via the canonical logout endpoint', async (t) => {
+  const { call } = await edgeViewer(t);
+  const headers = { cookie: `sso_token=${unverifiedToken}` };
+  for (const host of [portalHost, portalProxyHost]) {
+    for (const path of ['/', `/demos/${demoSlug}`]) {
+      const page = await call(path, { host, headers });
+      assert.equal(page.status, 403);
+      assert.ok(page.content.includes(`href="${portalOrigin}/sso/logout">登出並重新登入`));
+      assert.doesNotMatch(page.content, /href="\/"|返回簡報庫|href="\/demos\//);
+    }
+  }
+  const privateApi = await call('/api/decks', { headers });
+  assert.equal(privateApi.status, 403);
+  assert.match(privateApi.headers['content-type'], /^application\/json/);
 });
 
 test('JHT demo launches only from the portal and gives the isolated player a secure cookie', async (t) => {

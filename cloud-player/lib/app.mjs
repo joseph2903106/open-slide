@@ -6,6 +6,7 @@ import { createAuth, normalizeNext } from './auth.mjs';
 import { createDecks } from './decks.mjs';
 import { builtInDemos, demoBase, demoDeckId, demoVersionId, readDemoAsset } from './demo.mjs';
 import { check, HttpError, html, json, readForm, readJson, redirect, UUID } from './http.mjs';
+import { JhtSignInError } from './jht-sso.mjs';
 import { normalizeAssetPath } from './package.mjs';
 import { PermissionServiceError } from './permissions.mjs';
 import { renderPage } from './ui.mjs';
@@ -346,7 +347,8 @@ export function createRequestHandler({ config, store, authorize, sso, clock }) {
         response.writeHead(status, { 'Content-Type': 'text/plain; charset=utf-8' });
         return response.end(message);
       }
-      return page(response, 'error', { message, requestId }, status);
+      const jhtSignInFailed = config.authMode === 'edge' && error instanceof JhtSignInError;
+      return page(response, 'error', { message, requestId, jhtSignInFailed }, status);
     }
   };
 }

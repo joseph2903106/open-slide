@@ -8,6 +8,7 @@ import {
   tokenPattern,
   UUID,
 } from './http.mjs';
+import { JhtSignInError } from './jht-sso.mjs';
 
 const minute = 60_000;
 const stateLifetime = 10 * minute;
@@ -85,8 +86,12 @@ export function createAuth({ store, sso, config, clock = Date.now }) {
       return null;
     }
     const identity = await sso.verifyIdToken(jwt);
-    check(allowedEmails.has(identity.email), 403, '此公司帳號尚未加入簡報庫。');
-    check(await sso.isCurrent(identity), 401, '登入憑證已失效，請重新登入。');
+    if (!allowedEmails.has(identity.email)) {
+      throw new JhtSignInError(403, '此公司帳號尚未加入簡報庫。');
+    }
+    if (!(await sso.isCurrent(identity))) {
+      throw new JhtSignInError(401, '登入憑證已失效，請重新登入。');
+    }
     return identity;
   }
 

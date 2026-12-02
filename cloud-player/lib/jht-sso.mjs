@@ -9,6 +9,8 @@ const serviceError = '公司登入服務暫時無法使用，請稍後再試。'
 const domainPattern = /^[^\s\p{Cc}@]+@johnsonfitness\.com$/u;
 const validId = (value) => typeof value === 'string' && value.length > 0 && value.length <= 255;
 
+export class JhtSignInError extends HttpError {}
+
 function readHttps(value) {
   if (typeof value !== 'string' || !URL.canParse(value)) {
     throw new TypeError('JHT SSO requires a valid HTTPS URL');
@@ -28,11 +30,10 @@ function endpoint(base, path) {
 
 function verifiedIdentity(claims, now) {
   const email = typeof claims.email === 'string' ? claims.email.trim().toLowerCase() : '';
-  check(
-    claims.email_verified === true && domainPattern.test(email),
-    403,
-    '請使用已驗證的公司帳號。',
-  );
+  if (!domainPattern.test(email)) throw new JhtSignInError(403, '請使用公司帳號登入。');
+  if (claims.email_verified !== true) {
+    throw new JhtSignInError(403, '公司信箱尚未驗證。完成驗證後，請登出並重新登入。');
+  }
   check(
     validId(claims.sub) &&
       validId(claims.jti) &&
@@ -96,7 +97,7 @@ export function createJhtSso({ config, fetchImpl = fetch, verifier, clock = Date
     try {
       claims = await jwtVerifier.verify(token);
     } catch {
-      throw new HttpError(401, credentialError);
+      throw new JhtSignInError(401, credentialError);
     }
     return verifiedIdentity(claims, clock());
   }

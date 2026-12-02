@@ -29,9 +29,10 @@ function statusLine() {
   return '<p class="form-status" role="status" aria-live="polite"></p>';
 }
 
-function header(email) {
+function header(email, homeAvailable) {
+  const brand = `<span class="brand-mark" aria-hidden="true"></span>${BRAND}`;
   return `<header class="site-header"><div class="header-inner">
-    <a class="brand" href="/" aria-label="Open Slide 簡報庫"><span class="brand-mark" aria-hidden="true"></span>${BRAND}</a>
+    ${homeAvailable ? `<a class="brand" href="/" aria-label="Open Slide 簡報庫">${brand}</a>` : `<span class="brand">${brand}</span>`}
     ${email ? `<div class="account"><span>${escapeHtml(email)}</span><form method="post" action="/auth/logout"><button class="button button-quiet" type="submit">登出</button></form></div>` : ''}
   </div></header>`;
 }
@@ -171,11 +172,14 @@ function player({ deck, playerOrigin, launchToken, demo }) {
   </div>`;
 }
 
-function errorPage({ message, requestId }) {
+function errorPage({ message, requestId, jhtSignInFailed, edgeLoginOrigin }) {
+  const nextAction = jhtSignInFailed
+    ? `<a class="text-link" href="${escapeHtml(new URL('/sso/logout', edgeLoginOrigin).href)}">登出並重新登入</a>`
+    : '<a class="text-link" href="/">返回簡報庫</a>';
   return `<section class="auth-panel"><h1>無法開啟頁面</h1>
     <p class="lede">${escapeHtml(message || '請稍後再試。')}</p>
     ${requestId ? `<p class="request-id">追蹤編號 ${escapeHtml(requestId)}</p>` : ''}
-    <a class="text-link" href="/">返回簡報庫</a>
+    ${nextAction}
   </section>`;
 }
 
@@ -195,7 +199,7 @@ export function renderPage(options) {
   <title>${escapeHtml(screen.title)} | ${BRAND}</title>
   <link rel="stylesheet" href="/portal.css"><script defer src="/portal.js"></script>
 </head><body class="screen-${screen.layout}">
-  ${header(options.email)}
+  ${header(options.email, !options.jhtSignInFailed)}
   <main class="page page-${screen.layout}">${screen.body(options)}</main>
 </body></html>`;
 }

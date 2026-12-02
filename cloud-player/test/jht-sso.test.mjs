@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { generateKeyPairSync, sign } from 'node:crypto';
 import test from 'node:test';
 import { CognitoJwtVerifier } from 'aws-jwt-verify';
-import { createJhtSso } from '../lib/jht-sso.mjs';
+import { createJhtSso, JhtSignInError } from '../lib/jht-sso.mjs';
 
 const config = {
   portalUrl: 'https://portal.example.test/',
@@ -115,7 +115,10 @@ test('requires a verified company address', async () => {
     { email: 'viewer@johnsonfitness.com.example.test' },
   ]) {
     const sso = build(() => tokenResponse(issue(claims(overrides))));
-    await assert.rejects(sso.exchange({ code }), { status: 403 });
+    await assert.rejects(
+      sso.exchange({ code }),
+      (error) => error instanceof JhtSignInError && error.status === 403,
+    );
   }
 });
 
