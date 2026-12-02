@@ -85,15 +85,24 @@ export function createApp(options) {
   return createServer(createRequestHandler(options));
 }
 
-export function createRequestHandler({ config, store, authorize, sendEmail, clock }) {
+export function createRequestHandler({ config, store, authorize, sso, clock }) {
   const decks = createDecks(store, clock);
-  const auth = createAuth({ config, store, sendEmail, clock });
+  const auth = createAuth({ config, store, sso, clock });
   const page = (response, screen, props, status = 200) =>
-    html(response, status, renderPage({ ...config, ...props, screen }));
-  const has = (email, action, deckId) => authorize({ email, action, deckId });
+    html(
+      response,
+      status,
+      renderPage({
+        ...props,
+        accessPending: config.accessPending,
+        playerOrigin: config.playerOrigin,
+        screen,
+      }),
+    );
+  const has = (session, action, deckId) => authorize({ session, action, deckId });
 
-  async function isPlayable({ email, deckId, versionId }) {
-    if (!(await has(email, 'read', deckId))) return null;
+  async function isPlayable({ session, deckId, versionId }) {
+    if (!(await has(session, 'read', deckId))) return null;
     const state = await decks.load(deckId);
     const deck = state?.value;
     if (deck?.classification === 'company' && deck.published?.versionId === versionId) return deck;
@@ -139,14 +148,14 @@ export function createRequestHandler({ config, store, authorize, sendEmail, cloc
     }
   }
 
-  async function index(response, email) {
+  async function index(response, session) {
     const all = await decks.list();
     const deckIds = all.map(({ id }) => id);
     const [read, update, remove, canCreate] = await Promise.all([
-      authorize.many({ email, action: 'read', deckIds }),
-      authorize.many({ email, action: 'update', deckIds }),
-      authorize.many({ email, action: 'delete', deckIds }),
-      has(email, 'create'),
+      authorize.many({ session, action: 'read', deckIds }),
+      authorize.many({ session, action: 'update', deckIds }),
+      authorize.many({ session, action: 'delete', deckIds }),
+      has(session, 'create'),
     ]);
     const visible = all
       .filter(({ id }) => read.has(id) || update.has(id) || remove.has(id))
@@ -156,22 +165,22 @@ export function createRequestHandler({ config, store, authorize, sendEmail, cloc
         canUpdate: update.has(deck.id),
         canDelete: remove.has(deck.id),
       }));
-    page(response, 'index', { email, decks: visible, canCreate });
+    page(response, 'index', { email: session.email, decks: visible, canCreate });
   }
 
-  async function deckPage(response, email, session, match) {
+  async function deckPage(response, session, match) {
     const [, id, play] = match;
     const [canRead, canUpdate, canDelete] = await Promise.all([
-      has(email, 'read', id),
-      has(email, 'update', id),
-      has(email, 'delete', id),
+      has(session, 'read', id),
+      has(session, 'update', id),
+      has(session, 'delete', id),
     ]);
     if (play ? !canRead : !(canRead || canUpdate || canDelete)) throw notFound();
     const deck = (await decks.load(id))?.value;
     if (!deck) throw notFound();
     if (!play)
       return page(response, 'deck', {
-        email,
+        email: session.email,
         deck: privateDeck(deck),
         canRead,
         canUpdate,
@@ -184,12 +193,12 @@ export function createRequestHandler({ config, store, authorize, sendEmail, cloc
     );
     check(deck.published, 404, '這份簡報尚未發布。');
     const launchToken = await auth.launch(session, id, deck.published.versionId);
-    return page(response, 'play', { email, deck: privateDeck(deck), launchToken });
+    return page(response, 'play', { email: session.email, deck: privateDeck(deck), launchToken });
   }
 
-  async function deckApi(request, response, email, id, versions, versionId, step) {
+  async function deckApi(request, response, session, id, versions, versionId, step) {
     const action = request.method === 'DELETE' ? 'delete' : 'update';
-    const allowed = () => has(email, action, id);
+    const allowed = () => has(session, action, id);
     if (!(await allowed())) throw notFound();
     const state = await decks.load(id);
     if (!state) throw notFound();
@@ -206,7 +215,8 @@ export function createRequestHandler({ config, store, authorize, sendEmail, cloc
     if (step === 'upload')
       return json(response, 200, await decks.upload(state, versionId, body.size));
     const updated = await decks.publish(state, versionId, async () => {
-      if (!(await allowed())) throw notFound();
+      const current = await auth.session(request);
+      if (!current || !(await has(current, action, id))) throw notFound();
     });
     return json(response, 200, privateDeck(updated));
   }
@@ -223,27 +233,17 @@ export function createRequestHandler({ config, store, authorize, sendEmail, cloc
     }
     if (!readOnly(request))
       check(request.headers.origin === config.portalOrigin, 403, '這項操作必須從簡報入口送出。');
-    if (path === '/api/auth/request' && request.method === 'POST') {
-      check(!config.accessPending, 503, '公司登入尚未開放。');
-      const { email, next } = await readJson(request);
-      await auth.request(email, next).catch((error) => {
-        console.error(
-          JSON.stringify({
-            requestId: response.getHeader('X-Request-Id'),
-            area: 'login-mail',
-            error: error.name,
-          }),
-        );
-      });
-      return json(response, 202, { sent: true });
+    if (path === '/auth/sso' && request.method === 'GET') {
+      const attempt = await auth.begin(url.searchParams.get('next'));
+      response.setHeader('Set-Cookie', attempt.cookie);
+      return redirect(response, attempt.location);
     }
-    if (path === '/auth/verify' && request.method === 'GET') return page(response, 'verify', {});
-    if (path === '/auth/verify' && request.method === 'POST') {
-      const verified = await auth.verify((await readForm(request)).token);
-      check(verified, 400, '登入連結已失效。請回首頁重新申請。');
-      const old = await auth.session(request);
-      if (old) await auth.logout(request);
-      response.setHeader('Set-Cookie', verified.cookie);
+    if (path === '/sso/callback' && request.method === 'GET') {
+      const code = url.searchParams.getAll('code');
+      const state = url.searchParams.getAll('state');
+      check(code.length === 1 && state.length === 1, 400, '登入狀態已失效，請重新登入。');
+      const verified = await auth.callback(request, { code: code[0], state: state[0] });
+      response.setHeader('Set-Cookie', [auth.clearState(), verified.cookie]);
       return redirect(response, verified.next);
     }
     if (path === '/auth/logout' && request.method === 'POST') {
@@ -256,16 +256,15 @@ export function createRequestHandler({ config, store, authorize, sendEmail, cloc
       if (request.method === 'GET') return page(response, 'login', { next: normalizeNext(path) });
       throw new HttpError(401, '請先登入。');
     }
-    const { email } = session;
-    if (request.method === 'GET' && path === '/') return index(response, email);
+    if (request.method === 'GET' && path === '/') return index(response, session);
     if (request.method === 'GET' && deckPath.test(path))
-      return deckPage(response, email, session, deckPath.exec(path));
+      return deckPage(response, session, deckPath.exec(path));
     if (request.method === 'POST' && path === '/api/decks') {
-      check(await has(email, 'create'), 403, '你的帳號沒有建立簡報的權限。');
+      check(await has(session, 'create'), 403, '你的帳號沒有建立簡報的權限。');
       return json(response, 201, privateDeck(await decks.create(await readJson(request))));
     }
     const match = apiDeck.exec(path);
-    if (match) return deckApi(request, response, email, ...match.slice(1));
+    if (match) return deckApi(request, response, session, ...match.slice(1));
     throw notFound();
   }
 

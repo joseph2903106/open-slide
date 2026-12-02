@@ -14,35 +14,6 @@ Parameters:
     Type: String
     AllowedPattern: '^[A-Za-z0-9/_+=.@-]+$'
     Description: The exact Secrets Manager name in this account and region, using its AWS-managed KMS key.
-  SenderIdentityArn:
-    Type: String
-    Default: ''
-    AllowedPattern: '^$|^arn:[a-z0-9-]+:ses:[a-z0-9-]+:[0-9]{12}:identity/[A-Za-z0-9._+@-]+$'
-    Description: The approved SES sender mailbox or domain identity ARN. Leave empty to disable sending.
-  SenderEmailAddress:
-    Type: String
-    Default: ''
-    AllowedPattern: '^$|^[A-Za-z0-9._+-]+@[A-Za-z0-9.-]+$'
-    Description: The single From address the runtime may use with the approved SES identity.
-
-Rules:
-  SenderParametersTogether:
-    Assertions:
-      - Assert:
-          Fn::Or:
-            - Fn::And:
-                - Fn::Equals: [!Ref SenderIdentityArn, '']
-                - Fn::Equals: [!Ref SenderEmailAddress, '']
-            - Fn::And:
-                - Fn::Not:
-                    - Fn::Equals: [!Ref SenderIdentityArn, '']
-                - Fn::Not:
-                    - Fn::Equals: [!Ref SenderEmailAddress, '']
-        AssertDescription: Provide both sender identity ARN and From address when enabling SES.
-
-Conditions:
-  SendLoginMail: !Not [!Equals [!Ref SenderIdentityArn, '']]
-
 Resources:
   PresentationBucket:
     Type: AWS::S3::Bucket
@@ -162,19 +133,6 @@ Resources:
                 Effect: Allow
                 Action: secretsmanager:GetSecretValue
                 Resource: !Sub 'arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:${ConfigSecretName}-??????'
-        - !If
-          - SendLoginMail
-          - PolicyName: OpenSlideLoginMail
-            PolicyDocument:
-              Version: '2012-10-17'
-              Statement:
-                - Effect: Allow
-                  Action: ses:SendEmail
-                  Resource: !Ref SenderIdentityArn
-                  Condition:
-                    StringEquals:
-                      ses:FromAddress: !Ref SenderEmailAddress
-          - !Ref AWS::NoValue
 
   AmplifyBuildRole:
     Type: AWS::IAM::Role

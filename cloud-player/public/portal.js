@@ -32,32 +32,9 @@ async function run(form, button, pending, action) {
   }
 }
 
-function installVerify() {
-  const form = document.querySelector('[data-verify]');
-  if (!form) return;
-  const token = new URLSearchParams(window.location.hash.slice(1)).get('token');
-  if (token) {
-    form.elements.token.value = token;
-    window.history.replaceState(null, '', window.location.pathname + window.location.search);
-  }
-  if (form.elements.token.value) {
-    form.querySelector('button[type="submit"]').disabled = false;
-  } else {
-    showStatus(form, '登入連結缺少驗證資料。請重新寄送連結。', true);
-  }
-}
-
 const resourcePath = (form) => `/api/decks/${encodeURIComponent(form.dataset.deck)}`;
 
 const simpleActions = {
-  login: {
-    pending: '正在處理登入請求…',
-    async submit(form) {
-      const { email, next } = Object.fromEntries(new FormData(form));
-      await api('/api/auth/request', 'POST', { email, next });
-      showStatus(form, '如果你的帳號可以登入，請至公司信箱開啟登入連結。');
-    },
-  },
   create: {
     pending: '正在建立簡報…',
     async submit(form) {
@@ -67,7 +44,7 @@ const simpleActions = {
       form.reset();
       form.querySelector('[data-created]').hidden = false;
       form.querySelector('[data-created-id]').value = id;
-      showStatus(form, '簡報已建立。請將簡報 ID 提供給權限管理者設定存取人員。');
+      showStatus(form, '簡報已建立。請將簡報 ID 交給 JHT Perms 管理員設定此簡報的權限。');
     },
   },
   update: {
@@ -193,7 +170,6 @@ function installPlayer() {
   });
 }
 
-installVerify();
 installSimpleActions();
 installPublishing();
 installPlayer();

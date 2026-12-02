@@ -1,6 +1,8 @@
 import { createServer } from 'node:http';
 import { createRequestHandler } from './lib/app.mjs';
-import { createMailer, createStore, loadConfig } from './lib/aws.mjs';
+import { createStore, loadConfig } from './lib/aws.mjs';
+import { createJhtAuthorizer } from './lib/jht-permissions.mjs';
+import { createJhtSso } from './lib/jht-sso.mjs';
 import { createAuthorizer } from './lib/permissions.mjs';
 
 function readOrigin(value, key) {
@@ -32,13 +34,20 @@ async function initialise() {
   }
   const region = process.env.AWS_REGION || 'ap-northeast-1';
   config.uploadOrigin = `https://${config.bucket}.s3.${region}.amazonaws.com`;
-  config.accessPending = !config.senderEmail || !config.permissionsUrl || !config.permissionsToken;
+  const mode = config.permissionsMode;
+  const apiReady = mode === 'api' && config.permissionsUrl && config.permissionsToken;
+  config.accessPending = !config.jhtSso || !(mode === 'claims' || apiReady);
 
   return createRequestHandler({
     config,
     store: createStore(config.bucket),
-    authorize: createAuthorizer({ url: config.permissionsUrl, token: config.permissionsToken }),
-    sendEmail: createMailer(config.senderEmail),
+    authorize: createJhtAuthorizer({
+      mode: mode === 'claims' ? 'claims' : 'api',
+      externalAuthorize: apiReady
+        ? createAuthorizer({ url: config.permissionsUrl, token: config.permissionsToken })
+        : undefined,
+    }),
+    sso: config.accessPending ? undefined : createJhtSso({ config: config.jhtSso }),
   });
 }
 

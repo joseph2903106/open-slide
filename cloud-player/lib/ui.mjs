@@ -42,26 +42,8 @@ function signIn({ next, accessPending }) {
   }
   return `<section class="auth-panel">
     <h1>登入簡報庫</h1>
-    <p class="lede">使用公司電子郵件收取一次性登入連結。</p>
-    <form method="post" action="/api/auth/request" data-action="login" class="stack">
-      <input type="hidden" name="next" value="${escapeHtml(next || '/')}">
-      <label>公司電子郵件<input type="email" name="email" autocomplete="email" inputmode="email" required maxlength="254"></label>
-      <button class="button button-primary" type="submit">寄送登入連結</button>
-      ${statusLine()}
-    </form>
-  </section>`;
-}
-
-function verifyEmail({ token }) {
-  return `<section class="auth-panel">
-    <h1>確認登入</h1>
-    <p class="lede">按下按鈕以使用電子郵件中的一次性登入連結。</p>
-    <form data-verify class="stack" method="post" action="/auth/verify">
-      <input type="hidden" name="token" value="${escapeHtml(token)}">
-      <button class="button button-primary" type="submit"${token ? '' : ' disabled'}>登入 Open Slide</button>
-      ${statusLine()}
-    </form>
-    <a class="text-link" href="/">重新寄送連結</a>
+    <p class="lede">使用公司帳號登入後，即可查看你有權限存取的簡報。</p>
+    <p class="lede"><a class="button button-primary" href="/auth/sso?next=${encodeURIComponent(next || '/')}">使用 JHT SSO 登入</a></p>
   </section>`;
 }
 
@@ -89,7 +71,7 @@ function deckRow(deck) {
       <div class="deck-meta">${classificationLabel(deck)}<span>${deck.published ? '已發布' : '尚未發布'}</span></div>
     </div>
     <div class="deck-actions">${available ? `<a class="button button-quiet" href="${escapeHtml(path)}/play">播放<span aria-hidden="true"> →</span></a>` : ''}
-    ${deck.canUpdate || deck.canDelete ? `<a class="button button-outline" href="${escapeHtml(path)}">管理</a>` : ''}</div>
+    ${deck.canUpdate || deck.canDelete ? `<a class="button button-outline" href="${escapeHtml(path)}">${deck.canUpdate ? '編輯' : '管理'}</a>` : ''}</div>
   </li>`;
 }
 
@@ -139,7 +121,7 @@ function deckDetail({ deck, canRead, canUpdate, canDelete }) {
       <div><h1>${escapeHtml(deck.title)}</h1><div class="deck-meta">${classificationLabel(deck)}<span>${deck.published ? '已發布' : '尚未發布'}</span></div></div>
       ${canRead && deck.published && !confidential ? `<a href="${escapeHtml(path)}/play" class="button button-primary">播放簡報 <span aria-hidden="true">→</span></a>` : ''}
     </section>
-    ${confidential ? '<p class="notice">機密簡報目前暫停播放，待公司身分驗證整合完成後開放。</p>' : ''}
+    ${confidential ? '<p class="notice">機密簡報暫未開放播放。</p>' : ''}
     ${canUpdate ? `<div class="panel-grid">${publishPanel(deck)}${editPanel(deck)}</div>` : ''}
     ${canDelete ? `<form method="post" data-action="delete" data-deck="${escapeHtml(deck.id)}" class="delete-form"><button type="submit" class="button button-danger">刪除簡報</button>${statusLine()}</form>` : ''}`;
 }
@@ -168,7 +150,6 @@ function errorPage({ message, requestId }) {
 
 const SCREENS = {
   login: { title: '登入', body: signIn, layout: 'auth' },
-  verify: { title: '確認登入', body: verifyEmail, layout: 'auth' },
   index: { title: '簡報庫', body: library, layout: 'library' },
   deck: { title: '簡報資訊', body: deckDetail, layout: 'library' },
   play: { title: '播放簡報', body: player, layout: 'play' },

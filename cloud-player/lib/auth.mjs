@@ -10,21 +10,20 @@ import {
 } from './http.mjs';
 
 const minute = 60_000;
+const stateLifetime = 10 * minute;
 const sessionLifetime = 8 * 60 * minute;
 const launchLifetime = 2 * minute;
 const playbackLifetime = 60 * minute;
-const loginLifetime = 10 * minute;
 const safeNext = new RegExp(`^/decks/${UUID}(?:/play)?$`);
-const loginDelay = 2 * minute;
+const stateCookie = '__Host-openslide-sso';
 const tokenKey = (kind, token) => `auth/${kind}/${digest(token)}.json`;
 
-export const normalizeEmail = (input) =>
-  typeof input === 'string' ? input.trim().toLowerCase() : '';
+const normalizeEmail = (input) => (typeof input === 'string' ? input.trim().toLowerCase() : '');
 export const normalizeNext = (input) =>
   typeof input === 'string' && safeNext.test(input) ? input : '/';
 export const playbackCookie = (deckId, versionId) => `__Host-openslide-${deckId}-${versionId}`;
 
-export function createAuth({ store, sendEmail, config, clock = Date.now }) {
+export function createAuth({ store, sso, config, clock = Date.now }) {
   const allowedEmails = new Set(config.allowedEmails.map(normalizeEmail));
 
   async function issue(kind, payload, lifetime) {
@@ -39,13 +38,7 @@ export function createAuth({ store, sendEmail, config, clock = Date.now }) {
 
   async function lookup(key) {
     const item = await store.read(key);
-    if (
-      !item ||
-      item.value.used ||
-      item.value.expires <= clock() ||
-      !allowedEmails.has(item.value.email)
-    )
-      return null;
+    if (!item || item.value.used || item.value.expires <= clock()) return null;
     return { ...item, key };
   }
 
@@ -56,65 +49,89 @@ export function createAuth({ store, sendEmail, config, clock = Date.now }) {
 
   async function consume(kind, token) {
     const item = await record(kind, token);
-    if (!item || !(await store.put(item.key, { ...item.value, used: true }, item.etag)))
+    if (!item || !(await store.put(item.key, { ...item.value, used: true }, item.etag))) {
       return null;
+    }
     return item.value;
   }
 
+  async function activeSession(item) {
+    const identity = item?.value.identity;
+    if (
+      config.accessPending ||
+      !sso ||
+      !identity ||
+      !allowedEmails.has(identity.email) ||
+      !(await sso.isCurrent(identity))
+    ) {
+      return null;
+    }
+    return { ...identity, key: item.key };
+  }
+
+  async function removeSession(request) {
+    const token = cookieValue(request, sessionCookie);
+    if (token) await store.remove(tokenKey('session', token));
+  }
+
   return {
-    async request(emailInput, next) {
-      const email = normalizeEmail(emailInput);
-      if (!allowedEmails.has(email)) return;
-      const rateKey = `auth/rate/${digest(email)}.json`;
-      const recent = await store.read(rateKey);
-      const now = clock();
-      if (
-        recent?.value.until > now ||
-        !(await store.put(rateKey, { until: now + loginDelay }, recent?.etag))
-      )
-        return;
-      const token = await issue('login', { email, next: normalizeNext(next) }, loginLifetime);
-      await sendEmail(email, `${config.portalOrigin}/auth/verify#token=${token}`);
-    },
-    async verify(token) {
-      const login = await consume('login', token);
-      if (!login) return null;
-      const session = await issue('session', { email: login.email }, sessionLifetime);
+    clearState: () => secureCookie(stateCookie, '', 0, 'Lax'),
+    async begin(next) {
+      check(sso && !config.accessPending, 503, '公司登入尚未開放。');
+      const state = await issue('sso', { next: normalizeNext(next) }, stateLifetime);
       return {
-        cookie: secureCookie(sessionCookie, session, sessionLifetime / 1000),
-        next: login.next,
+        location: sso.loginUrl({ state, callbackUrl: `${config.portalOrigin}/sso/callback` }),
+        cookie: secureCookie(stateCookie, state, stateLifetime / 1000, 'Lax'),
+      };
+    },
+    async callback(request, { code, state }) {
+      check(sso && !config.accessPending, 503, '公司登入尚未開放。');
+      check(
+        state && state === cookieValue(request, stateCookie),
+        400,
+        '登入狀態已失效，請重新登入。',
+      );
+      const attempt = await consume('sso', state);
+      check(attempt, 400, '登入狀態已失效，請重新登入。');
+      const identity = await sso.exchange({ code });
+      check(allowedEmails.has(identity.email), 403, '此公司帳號尚未加入簡報庫。');
+      check(await sso.isCurrent(identity), 401, '登入憑證已失效，請重新登入。');
+      const lifetime = Math.min(sessionLifetime, identity.expiresAt - clock());
+      check(lifetime >= 1000, 401, '登入憑證已過期，請重新登入。');
+      await removeSession(request);
+      const session = await issue('session', { identity }, lifetime);
+      return {
+        cookie: secureCookie(sessionCookie, session, Math.floor(lifetime / 1000)),
+        next: attempt.next,
       };
     },
     async session(request) {
-      const token = cookieValue(request, sessionCookie);
-      const item = await record('session', token);
-      return item ? { ...item.value, key: item.key } : null;
+      return activeSession(await record('session', cookieValue(request, sessionCookie)));
     },
     async logout(request) {
-      const token = cookieValue(request, sessionCookie);
-      if (token) await store.remove(tokenKey('session', token));
+      await removeSession(request);
       return secureCookie(sessionCookie, '', 0);
     },
     launch(session, deckId, versionId) {
-      return issue(
-        'launch',
-        { email: session.email, sessionKey: session.key, deckId, versionId },
-        launchLifetime,
-      );
+      return issue('launch', { sessionKey: session.key, deckId, versionId }, launchLifetime);
     },
     async redeemLaunch(token, canPlay) {
       const grant = await consume('launch', token);
-      if (!grant || !(await lookup(grant.sessionKey))) return null;
-      const deck = await canPlay(grant);
+      if (!grant) return null;
+      const session = await activeSession(await lookup(grant.sessionKey));
+      if (!session) return null;
+      const deck = await canPlay({ ...grant, session });
       if (!deck) return null;
-      const playing = await issue('playback', grant, playbackLifetime);
+      const lifetime = Math.min(playbackLifetime, session.expiresAt - clock());
+      if (lifetime < 1000) return null;
+      const playing = await issue('playback', grant, lifetime);
       return {
         ...grant,
         deck,
         cookie: secureCookie(
           playbackCookie(grant.deckId, grant.versionId),
           playing,
-          playbackLifetime / 1000,
+          Math.floor(lifetime / 1000),
         ),
       };
     },
@@ -123,7 +140,8 @@ export function createAuth({ store, sendEmail, config, clock = Date.now }) {
       const item = await record('playback', token);
       const grant = item?.value;
       if (!grant || grant.deckId !== deckId || grant.versionId !== versionId) return null;
-      return (await lookup(grant.sessionKey)) ? grant : null;
+      const session = await activeSession(await lookup(grant.sessionKey));
+      return session ? { ...grant, session } : null;
     },
   };
 }

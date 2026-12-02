@@ -56,8 +56,8 @@ export function cookieValue(request, name) {
   return tokenPattern.test(value) ? value : '';
 }
 
-export function secureCookie(name, value, seconds) {
-  return `${name}=${value}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=${seconds}`;
+export function secureCookie(name, value, seconds, sameSite = 'Strict') {
+  return `${name}=${value}; Path=/; Secure; HttpOnly; SameSite=${sameSite}; Max-Age=${seconds}`;
 }
 
 export function redirect(response, location) {

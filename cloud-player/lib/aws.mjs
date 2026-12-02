@@ -7,7 +7,6 @@ import {
   S3Client,
 } from '@aws-sdk/client-s3';
 import { GetSecretValueCommand, SecretsManagerClient } from '@aws-sdk/client-secrets-manager';
-import { SESv2Client, SendEmailCommand } from '@aws-sdk/client-sesv2';
 import { createPresignedPost } from '@aws-sdk/s3-presigned-post';
 
 const prefix = 'openslide/';
@@ -99,26 +98,4 @@ export function createStore(bucket, client = new S3Client({ region })) {
       });
     },
   };
-}
-
-export function createMailer(sender, client = new SESv2Client({ region })) {
-  return (email, url) =>
-    client.send(
-      new SendEmailCommand({
-        FromEmailAddress: sender,
-        Destination: { ToAddresses: [email] },
-        Content: {
-          Simple: {
-            Subject: { Data: 'Open Slide 登入連結', Charset: 'UTF-8' },
-            Body: {
-              Text: {
-                Data: `請在 10 分鐘內開啟連結並確認登入。\n\n${url}\n\n如果你沒有提出申請，可以忽略這封信。`,
-                Charset: 'UTF-8',
-              },
-            },
-          },
-        },
-      }),
-      timeout(),
-    );
 }
