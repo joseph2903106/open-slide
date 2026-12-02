@@ -172,8 +172,39 @@ Resources:
                       ses:FromAddress: !Ref SenderEmailAddress
           - !Ref AWS::NoValue
 
+  AmplifyBuildRole:
+    Type: AWS::IAM::Role
+    Properties:
+      Description: Amplify Hosting build and deployment logs for the Open Slide player.
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: amplify.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEqualsIfExists:
+                aws:SourceAccount: !Ref AWS::AccountId
+              ArnLikeIfExists:
+                aws:SourceArn:
+                  - !Sub 'arn:${AWS::Partition}:amplify:${AWS::Region}:${AWS::AccountId}:apps/${AmplifyAppId}'
+                  - !Sub 'arn:${AWS::Partition}:amplify:${AWS::Region}:${AWS::AccountId}:apps/${AmplifyAppId}/*'
+      Policies:
+        - PolicyName: OpenSlideHostingLogs
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [logs:CreateLogGroup, logs:CreateLogStream, logs:PutLogEvents, logs:DescribeLogStreams]
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/amplify/${AmplifyAppId}'
+                  - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/amplify/${AmplifyAppId}:*'
+
 Outputs:
   BucketName:
     Value: !Ref PresentationBucket
   ComputeRoleArn:
     Value: !GetAtt AmplifyComputeRole.Arn
+  BuildRoleArn:
+    Value: !GetAtt AmplifyBuildRole.Arn
