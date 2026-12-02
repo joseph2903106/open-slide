@@ -10,7 +10,7 @@ const manifest = {
   version: 1,
   framework: { name, version },
   routes: [{ path: '/*', target: { kind: 'Compute', src: 'default' } }],
-  computeResources: [{ name: 'default', runtime: 'nodejs22.x', entrypoint: 'server.mjs' }],
+  computeResources: [{ name: 'default', runtime: 'nodejs22.x', entrypoint: 'server.js' }],
 };
 
 await rm(output, { recursive: true, force: true });
@@ -25,4 +25,5 @@ for (const file of artifactFiles) {
 }
 
 await writeFile(new URL('amplify-config.json', compute), JSON.stringify({ configSecretId }));
+await writeFile(new URL('server.js', compute), "import './server.mjs';\n");
 await writeFile(new URL('deploy-manifest.json', output), `${JSON.stringify(manifest, null, 2)}\n`);

@@ -81,7 +81,11 @@ const privateDeck = ({ id, title, classification, published }) => ({
   published: published ? { versionId: published.versionId, entry: published.entry } : null,
 });
 
-export function createApp({ config, store, authorize, sendEmail, clock }) {
+export function createApp(options) {
+  return createServer(createRequestHandler(options));
+}
+
+export function createRequestHandler({ config, store, authorize, sendEmail, clock }) {
   const decks = createDecks(store, clock);
   const auth = createAuth({ config, store, sendEmail, clock });
   const page = (response, screen, props, status = 200) =>
@@ -265,7 +269,7 @@ export function createApp({ config, store, authorize, sendEmail, clock }) {
     throw notFound();
   }
 
-  return createServer(async (request, response) => {
+  return async (request, response) => {
     const requestId = randomUUID();
     response.setHeader('X-Request-Id', requestId);
     response.setHeader('X-Content-Type-Options', 'nosniff');
@@ -304,5 +308,5 @@ export function createApp({ config, store, authorize, sendEmail, clock }) {
       }
       return page(response, 'error', { message, requestId }, status);
     }
-  });
+  };
 }
