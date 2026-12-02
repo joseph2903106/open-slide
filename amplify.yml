@@ -1,0 +1,17 @@
+version: 1
+frontend:
+  phases:
+    preBuild:
+      commands:
+        - nvm use 22
+        - npm ci --prefix cloud-player --workspaces=false --omit=dev
+    build:
+      commands:
+        - node cloud-player/scripts/build-amplify.mjs
+  artifacts:
+    baseDirectory: .amplify-hosting
+    files:
+      - '**/*'
+  cache:
+    paths:
+      - cloud-player/node_modules/**/*

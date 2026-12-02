@@ -1,0 +1,179 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Private storage and Amplify runtime permissions for the Open Slide player.
+
+Parameters:
+  AmplifyAppId:
+    Type: String
+    AllowedPattern: '^d[a-z0-9]+$'
+    Description: The Amplify Hosting application ID in this account and region.
+  PortalOrigin:
+    Type: String
+    AllowedPattern: '^https://[a-z0-9-]+(\.[a-z0-9-]+)+$'
+    Description: The HTTPS portal origin used for browser uploads, without a trailing slash.
+  ConfigSecretName:
+    Type: String
+    AllowedPattern: '^[A-Za-z0-9/_+=.@-]+$'
+    Description: The exact Secrets Manager name in this account and region, using its AWS-managed KMS key.
+  SenderIdentityArn:
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^arn:[a-z0-9-]+:ses:[a-z0-9-]+:[0-9]{12}:identity/[A-Za-z0-9._+@-]+$'
+    Description: The approved SES sender mailbox or domain identity ARN. Leave empty to disable sending.
+  SenderEmailAddress:
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^[A-Za-z0-9._+-]+@[A-Za-z0-9.-]+$'
+    Description: The single From address the runtime may use with the approved SES identity.
+
+Rules:
+  SenderParametersTogether:
+    Assertions:
+      - Assert:
+          Fn::Or:
+            - Fn::And:
+                - Fn::Equals: [!Ref SenderIdentityArn, '']
+                - Fn::Equals: [!Ref SenderEmailAddress, '']
+            - Fn::And:
+                - Fn::Not:
+                    - Fn::Equals: [!Ref SenderIdentityArn, '']
+                - Fn::Not:
+                    - Fn::Equals: [!Ref SenderEmailAddress, '']
+        AssertDescription: Provide both sender identity ARN and From address when enabling SES.
+
+Conditions:
+  SendLoginMail: !Not [!Equals [!Ref SenderIdentityArn, '']]
+
+Resources:
+  PresentationBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      VersioningConfiguration:
+        Status: Enabled
+      CorsConfiguration:
+        CorsRules:
+          - Id: PortalPackageUpload
+            AllowedOrigins: [!Ref PortalOrigin]
+            AllowedMethods: [POST]
+            AllowedHeaders: [Content-Type]
+            MaxAge: 300
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireTemporaryAuthRecords
+            Status: Enabled
+            Prefix: openslide/auth/
+            ExpirationInDays: 1
+          - Id: ExpireOldAuthVersionsAndMarkers
+            Status: Enabled
+            Prefix: openslide/auth/
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 1
+            ExpiredObjectDeleteMarker: true
+          - Id: ExpireStagedPackages
+            Status: Enabled
+            Prefix: openslide/staged/
+            ExpirationInDays: 1
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 1
+          - Id: ExpireOldStagedVersionsAndMarkers
+            Status: Enabled
+            Prefix: openslide/staged/
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 1
+            ExpiredObjectDeleteMarker: true
+
+  PresentationBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref PresentationBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: RequireTLS
+            Effect: Deny
+            Principal: '*'
+            Action: 's3:*'
+            Resource:
+              - !GetAtt PresentationBucket.Arn
+              - !Sub '${PresentationBucket.Arn}/*'
+            Condition:
+              Bool:
+                aws:SecureTransport: 'false'
+
+  AmplifyComputeRole:
+    Type: AWS::IAM::Role
+    Properties:
+      Description: Runtime-only access for the Open Slide Amplify player.
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: amplify.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEqualsIfExists:
+                aws:SourceAccount: !Ref AWS::AccountId
+              ArnLikeIfExists:
+                aws:SourceArn:
+                  - !Sub 'arn:${AWS::Partition}:amplify:${AWS::Region}:${AWS::AccountId}:apps/${AmplifyAppId}'
+                  - !Sub 'arn:${AWS::Partition}:amplify:${AWS::Region}:${AWS::AccountId}:apps/${AmplifyAppId}/*'
+      Policies:
+        - PolicyName: OpenSlideRuntimeStorage
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: ListDedicatedPlayerBucket
+                Effect: Allow
+                Action: s3:ListBucket
+                Resource: !GetAtt PresentationBucket.Arn
+              - Sid: ReadAndWritePlayerObjects
+                Effect: Allow
+                Action: [s3:GetObject, s3:PutObject]
+                Resource:
+                  - !Sub '${PresentationBucket.Arn}/openslide/auth/*'
+                  - !Sub '${PresentationBucket.Arn}/openslide/decks/*'
+                  - !Sub '${PresentationBucket.Arn}/openslide/staged/*'
+                  - !Sub '${PresentationBucket.Arn}/openslide/content/*'
+              - Sid: RemoveTemporaryObjects
+                Effect: Allow
+                Action: s3:DeleteObject
+                Resource:
+                  - !Sub '${PresentationBucket.Arn}/openslide/auth/*'
+                  - !Sub '${PresentationBucket.Arn}/openslide/staged/*'
+              - Sid: ReadPlayerConfiguration
+                Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Sub 'arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:${ConfigSecretName}-??????'
+        - !If
+          - SendLoginMail
+          - PolicyName: OpenSlideLoginMail
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action: ses:SendEmail
+                  Resource: !Ref SenderIdentityArn
+                  Condition:
+                    StringEquals:
+                      ses:FromAddress: !Ref SenderEmailAddress
+          - !Ref AWS::NoValue
+
+Outputs:
+  BucketName:
+    Value: !Ref PresentationBucket
+  ComputeRoleArn:
+    Value: !GetAtt AmplifyComputeRole.Arn
